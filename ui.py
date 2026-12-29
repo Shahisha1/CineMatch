@@ -1,34 +1,49 @@
 import json
+from datetime import date
 from pathlib import Path
+from textwrap import shorten
 
 import streamlit as st
 
-movies = [
-    {"title": "Interstellar", "year": 2014, "genre": "Science Fiction", "rating": 8.7, "director": "Christopher Nolan"},
-    {"title": "The Dark Knight", "year": 2008, "genre": "Action", "rating": 9.0, "director": "Christopher Nolan"},
-    {"title": "Pulp Fiction", "year": 1994, "genre": "Crime", "rating": 8.9, "director": "Quentin Tarantino"},
-    {"title": "The Shawshank Redemption", "year": 1994, "genre": "Drama", "rating": 9.3, "director": "Frank Darabont"},
-    {"title": "Inception", "year": 2010, "genre": "Science Fiction", "rating": 8.8, "director": "Christopher Nolan"},
-    {"title": "The Godfather", "year": 1972, "genre": "Crime", "rating": 9.2, "director": "Francis Ford Coppola"},
-    {"title": "Forrest Gump", "year": 1994, "genre": "Drama", "rating": 8.8, "director": "Robert Zemeckis"},
-    {"title": "The Grand Budapest Hotel", "year": 2014, "genre": "Comedy", "rating": 8.1, "director": "Wes Anderson"},
-    {"title": "Get Out", "year": 2017, "genre": "Horror", "rating": 7.8, "director": "Jordan Peele"},
-    {"title": "The Notebook", "year": 2004, "genre": "Romance", "rating": 7.8, "director": "Nick Cassavetes"},
-    {"title": "Gone Girl", "year": 2014, "genre": "Thriller", "rating": 8.1, "director": "David Fincher"},
-    {"title": "Spirited Away", "year": 2001, "genre": "Animation", "rating": 8.6, "director": "Hayao Miyazaki"},
-    {"title": "The Lord of the Rings: The Fellowship of the Ring", "year": 2001, "genre": "Adventure", "rating": 8.9, "director": "Peter Jackson"},
-    {"title": "Knives Out", "year": 2019, "genre": "Comedy", "rating": 7.9, "director": "Rian Johnson"},
-    {"title": "Coco", "year": 2017, "genre": "Animation", "rating": 8.4, "director": "Lee Unkrich"},
-]
-
-preferences_path = Path(__file__).with_name("preferences.json")
-available_genres = sorted({movie["genre"] for movie in movies})
-movie_titles = [movie["title"] for movie in movies]
+from movie_catalog import Movie, TMDbError, fetch_genres, fetch_movie_page
 
 
-def load_preferences():
+PREFERENCES_PATH = Path(__file__).with_name("preferences.json")
+TMDB_LOGO_URL = (
+    "https://www.themoviedb.org/assets/v4/logos/v2/"
+    "blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg"
+)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_genres():
+    return fetch_genres()
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def cached_movie_page(
+    page: int,
+    genre_ids: tuple[int, ...],
+    year_start: int,
+    year_end: int,
+    minimum_rating: float,
+    sort_order: str,
+    title_query: str,
+) -> tuple[list[Movie], int]:
+    return fetch_movie_page(
+        page=page,
+        genre_ids=genre_ids,
+        year_start=year_start,
+        year_end=year_end,
+        minimum_rating=minimum_rating,
+        sort_order=sort_order,
+        title_query=title_query,
+    )
+
+
+def load_preferences(available_genres: set[str]) -> dict[str, list[str]]:
     try:
-        preferences = json.loads(preferences_path.read_text(encoding="utf-8"))
+        preferences = json.loads(PREFERENCES_PATH.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {"favorite_genres": [], "watched_movies": []}
     except (OSError, json.JSONDecodeError) as error:
@@ -51,14 +66,16 @@ def load_preferences():
         st.stop()
 
     return {
-        "favorite_genres": [genre for genre in favorite_genres if genre in available_genres],
-        "watched_movies": [title for title in watched_movies if title in movie_titles],
+        "favorite_genres": [
+            genre for genre in favorite_genres if genre in available_genres
+        ],
+        "watched_movies": list(dict.fromkeys(watched_movies)),
     }
 
 
-def save_preferences():
+def save_preferences() -> None:
     try:
-        preferences_path.write_text(
+        PREFERENCES_PATH.write_text(
             json.dumps(
                 {
                     "favorite_genres": st.session_state["favorite_genres"],
@@ -74,32 +91,59 @@ def save_preferences():
         st.session_state.pop("preferences_error", None)
 
 
+def toggle_watched(movie_id: int, title: str) -> None:
+    watched_movies = set(st.session_state["watched_movies"])
+    if st.session_state[f"watched_{movie_id}"]:
+        watched_movies.add(title)
+    else:
+        watched_movies.discard(title)
+    st.session_state["watched_movies"] = sorted(
+        watched_movies, key=str.casefold
+    )
+    save_preferences()
+
+
+st.title("CineMatch")
+st.write("Find movies using current data from The Movie Database.")
+
+try:
+    genres = cached_genres()
+except TMDbError as error:
+    st.error(str(error))
+    st.info(
+        "Create an API Read Access Token in your TMDb account settings, "
+        "then set it as TMDB_READ_ACCESS_TOKEN before starting CineMatch."
+    )
+    st.markdown("[Open TMDb API settings](https://www.themoviedb.org/settings/api)")
+    st.stop()
+
+genre_names_by_id = {genre["id"]: genre["name"] for genre in genres}
+available_genres = set(genre_names_by_id.values())
+
 if "favorite_genres" not in st.session_state:
-    saved_preferences = load_preferences()
+    saved_preferences = load_preferences(available_genres)
     st.session_state["favorite_genres"] = saved_preferences["favorite_genres"]
     st.session_state["watched_movies"] = saved_preferences["watched_movies"]
 
-st.title("CineMatch")
-st.write("Filter movies by genre, year, title, and rating.")
-
+current_year = date.today().year
 with st.sidebar:
     st.header("Filters")
     st.multiselect(
-        "Favorite genres",
-        available_genres,
+        "Genres",
+        sorted(available_genres),
         key="favorite_genres",
-        help="Selected genres are saved in preferences.json.",
+        help="Choose one or more genres. Leave empty to include all genres.",
         on_change=save_preferences,
     )
-    st.slider(
+    year_start, year_end = st.slider(
         "Release-year range",
-        min_value=min(movie["year"] for movie in movies),
-        max_value=max(movie["year"] for movie in movies),
-        value=(min(movie["year"] for movie in movies), max(movie["year"] for movie in movies)),
+        min_value=1888,
+        max_value=current_year,
+        value=(1888, current_year),
         key="year_range",
     )
     st.text_input("Search by title", key="title_search")
-    st.slider(
+    minimum_rating = st.slider(
         "Minimum rating",
         min_value=0.0,
         max_value=10.0,
@@ -107,46 +151,139 @@ with st.sidebar:
         step=0.1,
         key="minimum_rating",
     )
-    st.selectbox("Sort by", ["Highest rated", "Newest"], key="sort_order")
-    st.multiselect(
-        "Watched movies",
-        movie_titles,
-        key="watched_movies",
-        help="Your watched list is saved in preferences.json.",
-        on_change=save_preferences,
+    sort_order = st.selectbox(
+        "Sort by", ["Highest rated", "Newest"], key="sort_order"
     )
     hide_watched = st.checkbox("Hide watched movies", value=True)
+
+selected_genres = st.session_state["favorite_genres"]
+selected_genre_ids = tuple(
+    sorted(
+        genre_id
+        for genre_id, genre_name in genre_names_by_id.items()
+        if genre_name in selected_genres
+    )
+)
+title_query = st.session_state["title_search"].strip()
+filter_signature = (
+    selected_genre_ids,
+    year_start,
+    year_end,
+    title_query.casefold(),
+    minimum_rating,
+    sort_order,
+    hide_watched,
+    tuple(st.session_state["watched_movies"]),
+)
+if st.session_state.get("filter_signature") != filter_signature:
+    st.session_state["filter_signature"] = filter_signature
+    st.session_state["result_page"] = 1
+
+try:
+    with st.spinner("Loading movies from TMDb..."):
+        first_page, total_pages = cached_movie_page(
+            page=1,
+            genre_ids=selected_genre_ids,
+            year_start=year_start,
+            year_end=year_end,
+            minimum_rating=minimum_rating,
+            sort_order=sort_order,
+            title_query=title_query,
+        )
+except TMDbError as error:
+    st.error(f"Could not load movies: {error}")
+    st.stop()
+
+total_pages = max(1, total_pages)
+st.session_state["result_page"] = min(
+    st.session_state.get("result_page", 1), total_pages
+)
+if total_pages > 1:
+    with st.sidebar:
+        page = st.number_input(
+            "Results page",
+            min_value=1,
+            max_value=total_pages,
+            key="result_page",
+        )
+else:
+    page = 1
+
+if page == 1:
+    movies = first_page
+else:
+    try:
+        movies, _ = cached_movie_page(
+            page=page,
+            genre_ids=selected_genre_ids,
+            year_start=year_start,
+            year_end=year_end,
+            minimum_rating=minimum_rating,
+            sort_order=sort_order,
+            title_query=title_query,
+        )
+    except TMDbError as error:
+        st.error(f"Could not load movies: {error}")
+        st.stop()
+
+with st.sidebar:
+    st.markdown("---")
+    st.markdown(
+        f'<a href="https://www.themoviedb.org/" target="_blank">'
+        f'<img src="{TMDB_LOGO_URL}" alt="The Movie Database" width="120"></a>',
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "This product uses the TMDB API but is not endorsed or certified by TMDB."
+    )
 
 if "preferences_error" in st.session_state:
     st.error(f"Could not save preferences: {st.session_state['preferences_error']}")
 
-selected_genres = st.session_state["favorite_genres"]
-watched_movies = set(st.session_state["watched_movies"])
-year_min, year_max = st.session_state["year_range"]
-title_search = st.session_state["title_search"].casefold().strip()
-minimum_rating = st.session_state["minimum_rating"]
-
-matches = [
+watched_titles = set(st.session_state["watched_movies"])
+visible_movies = [
     movie
     for movie in movies
-    if (not selected_genres or movie["genre"] in selected_genres)
-    and year_min <= movie["year"] <= year_max
-    and title_search in movie["title"].casefold()
-    and movie["rating"] >= minimum_rating
-    and (not hide_watched or movie["title"] not in watched_movies)
+    if not hide_watched or movie["title"] not in watched_titles
 ]
 
-if st.session_state["sort_order"] == "Highest rated":
-    matches.sort(key=lambda movie: (movie["rating"], movie["year"]), reverse=True)
+st.caption(
+    f"Page {page} of {total_pages}. Movie data and images provided by TMDb."
+)
+if visible_movies:
+    st.subheader(f"{len(visible_movies)} movie(s)")
+    for movie in visible_movies:
+        with st.container(border=True):
+            poster_column, details_column, watched_column = st.columns([1, 4, 1])
+            with poster_column:
+                if movie["poster_path"]:
+                    st.image(
+                        f"https://image.tmdb.org/t/p/w342{movie['poster_path']}",
+                        width=120,
+                    )
+            with details_column:
+                st.text(movie["title"])
+                movie_year = str(movie["year"]) if movie["year"] else "Year unknown"
+                movie_genres = ", ".join(
+                    genre_names_by_id[genre_id]
+                    for genre_id in movie["genre_ids"]
+                    if genre_id in genre_names_by_id
+                )
+                st.caption(
+                    f"{movie_year} | {movie_genres or 'Genre unavailable'} | "
+                    f"Rating: {movie['rating']:.1f}/10"
+                )
+                if movie["overview"]:
+                    st.text(shorten(movie["overview"], width=280, placeholder="..."))
+                else:
+                    st.caption("No summary available.")
+            with watched_column:
+                st.checkbox(
+                    "Watched",
+                    value=movie["title"] in watched_titles,
+                    key=f"watched_{movie['id']}",
+                    on_change=toggle_watched,
+                    args=(movie["id"], movie["title"]),
+                )
 else:
-    matches.sort(key=lambda movie: (movie["year"], movie["rating"]), reverse=True)
-
-if matches:
-    st.subheader(f"Found {len(matches)} movie(s)")
-    for movie in matches:
-        st.markdown(f"**{movie['title']}** ({movie['year']})")
-        st.caption(
-            f"{movie['genre']} · ⭐ {movie['rating']} · Directed by {movie['director']}"
-        )
-else:
-    st.info("No movies match those filters. Try widening the year range or lowering the rating.")
+    st.info("No movies match those filters. Try changing the genre, year, or rating.")
