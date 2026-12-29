@@ -1,6 +1,6 @@
 # CineMatch
 
-Movie information and genre lists are fetched from TMDb, so you don't have to add each movie yourself. The terminal version filters by genre and rating; the Streamlit app also searches by title, filters by year, sorts results, and keeps a watched list.
+Movie information and genre lists are fetched from TMDb, so you don't have to add each movie yourself. The Streamlit app shows movies in a responsive poster grid with sidebar filters. The terminal version filters by genre and rating.
 
 Requires Python 3.10 or newer.
 
@@ -38,7 +38,7 @@ On Windows, activate the environment with `.venv\Scripts\activate`.
 streamlit run ui.py
 ```
 
-The app opens in your browser. Choose genres and filters in the sidebar; results come from TMDb.
+The app opens in your browser. Use the sidebar to filter by genres, release year, title, minimum rating, and sort order. Results appear as movie cards with a poster, title, year, genres, rating, short overview, and a **Watched** checkbox. You can also hide watched movies and change the results page from the sidebar. Movies need at least 50 votes to appear in the grid.
 
 ## Run the terminal version
 

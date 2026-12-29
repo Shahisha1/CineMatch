@@ -1,3 +1,4 @@
+import html
 import json
 from datetime import date
 from pathlib import Path
@@ -8,11 +9,70 @@ import streamlit as st
 from movie_catalog import Movie, TMDbError, fetch_genres, fetch_movie_page
 
 
+st.set_page_config(page_title="CineMatch", layout="wide")
+
+
 PREFERENCES_PATH = Path(__file__).with_name("preferences.json")
 TMDB_LOGO_URL = (
     "https://www.themoviedb.org/assets/v4/logos/v2/"
     "blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg"
 )
+APP_CSS = """
+<style>
+.st-key-movie_grid .stHorizontalBlock {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 215px), 1fr));
+    gap: 1rem !important;
+    align-items: stretch !important;
+    width: 100% !important;
+}
+.st-key-movie_grid .stColumn {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: none !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    align-self: stretch !important;
+}
+.st-key-movie_grid .stColumn > * {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    min-width: 0 !important;
+}
+.st-key-movie_grid .stColumn > * > * {
+    flex: 1 1 auto !important;
+}
+.st-key-movie_grid [class*="st-key-movie_card_"] {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 0.5rem !important;
+}
+.st-key-movie_grid [class*="st-key-movie_card_"] > div:last-child {
+    margin-top: auto !important;
+}
+.movie-title {
+    margin: 0 !important;
+    font-weight: 600;
+    line-height: 1.3;
+    min-height: 2.6em;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.movie-overview {
+    margin: 0 !important;
+    line-height: 1.5;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+</style>
+"""
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -103,6 +163,7 @@ def toggle_watched(movie_id: int, title: str) -> None:
     save_preferences()
 
 
+st.markdown(APP_CSS, unsafe_allow_html=True)
 st.title("CineMatch")
 st.write("Find movies using current data from The Movie Database.")
 
@@ -252,38 +313,51 @@ st.caption(
 )
 if visible_movies:
     st.subheader(f"{len(visible_movies)} movie(s)")
-    for movie in visible_movies:
-        with st.container(border=True):
-            poster_column, details_column, watched_column = st.columns([1, 4, 1])
-            with poster_column:
-                if movie["poster_path"]:
-                    st.image(
-                        f"https://image.tmdb.org/t/p/w342{movie['poster_path']}",
-                        width=120,
+    with st.container(key="movie_grid"):
+        columns = st.columns(len(visible_movies), gap="medium")
+        for column, movie in zip(columns, visible_movies):
+            with column:
+                with st.container(border=True, key=f"movie_card_{movie['id']}"):
+                    if movie["poster_path"]:
+                        st.image(
+                            f"https://image.tmdb.org/t/p/w342{movie['poster_path']}",
+                            width="stretch",
+                            alt=f"Poster for {movie['title']}",
+                        )
+                    else:
+                        st.caption("No poster available.")
+                    st.markdown(
+                        f'<p class="movie-title">'
+                        f"{html.escape(movie['title'])}</p>",
+                        unsafe_allow_html=True,
                     )
-            with details_column:
-                st.text(movie["title"])
-                movie_year = str(movie["year"]) if movie["year"] else "Year unknown"
-                movie_genres = ", ".join(
-                    genre_names_by_id[genre_id]
-                    for genre_id in movie["genre_ids"]
-                    if genre_id in genre_names_by_id
-                )
-                st.caption(
-                    f"{movie_year} | {movie_genres or 'Genre unavailable'} | "
-                    f"Rating: {movie['rating']:.1f}/10"
-                )
-                if movie["overview"]:
-                    st.text(shorten(movie["overview"], width=280, placeholder="..."))
-                else:
-                    st.caption("No summary available.")
-            with watched_column:
-                st.checkbox(
-                    "Watched",
-                    value=movie["title"] in watched_titles,
-                    key=f"watched_{movie['id']}",
-                    on_change=toggle_watched,
-                    args=(movie["id"], movie["title"]),
-                )
+                    movie_year = (
+                        str(movie["year"]) if movie["year"] else "Year unknown"
+                    )
+                    movie_genres = ", ".join(
+                        genre_names_by_id[genre_id]
+                        for genre_id in movie["genre_ids"]
+                        if genre_id in genre_names_by_id
+                    )
+                    st.caption(
+                        f"{movie_year} · {movie_genres or 'Genre unavailable'} · "
+                        f"Rating: {movie['rating']:.1f}/10"
+                    )
+                    if movie["overview"]:
+                        st.markdown(
+                            f'<p class="movie-overview">'
+                            f"{html.escape(shorten(movie['overview'], width=240, placeholder='...'))}"
+                            f"</p>",
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        st.caption("No summary available.")
+                    st.checkbox(
+                        "Watched",
+                        value=movie["title"] in watched_titles,
+                        key=f"watched_{movie['id']}",
+                        on_change=toggle_watched,
+                        args=(movie["id"], movie["title"]),
+                    )
 else:
     st.info("No movies match those filters. Try changing the genre, year, or rating.")

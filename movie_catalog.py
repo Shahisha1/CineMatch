@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 
 API_ROOT = "https://api.themoviedb.org/3"
 TOKEN_ENV_VAR = "TMDB_READ_ACCESS_TOKEN"
+MIN_VOTE_COUNT = 50
 
 
 class TMDbError(Exception):
@@ -173,6 +174,7 @@ def fetch_movie_page(
                 else "vote_average.desc"
             ),
             "vote_average.gte": minimum_rating,
+            "vote_count.gte": MIN_VOTE_COUNT,
         }
         if genre_ids:
             params["with_genres"] = "|".join(str(genre_id) for genre_id in genre_ids)
